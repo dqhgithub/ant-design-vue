@@ -42,6 +42,12 @@ import {
   arrow as arrowMiddleware,
 } from '@floating-ui/vue'
 import { Portal } from '../portal'
+import {
+  TRIGGER_ARROW_EDGE_OFFSET,
+  TRIGGER_ARROW_EDGE_OFFSET_VERTICAL,
+  TRIGGER_ARROW_HORIZONTAL_CENTER_OFFSET,
+  TRIGGER_ARROW_VERTICAL_CENTER_OFFSET,
+} from './constants'
 import type { TriggerProps, TriggerEmits, TriggerSlots, TriggerType } from './types'
 import { triggerDefaultProps } from './types'
 
@@ -57,13 +63,6 @@ const floatingRef = shallowRef<HTMLElement | null>(null)
 const arrowRef = shallowRef<HTMLElement | null>(null)
 
 const internalOpen = ref(props.defaultOpen ?? false)
-
-const STATIC_SIDE_MAP = {
-  top: 'bottom',
-  right: 'left',
-  bottom: 'top',
-  left: 'right',
-} as const
 
 // Detect controlled mode: check if parent passed the `open` prop in vnode.props
 // (Vue boolean casting makes props.open always false when absent, so we can't check that)
@@ -86,6 +85,36 @@ watch(mergedOpen, (val) => {
   if (val) hasBeenOpened.value = true
 })
 
+function getPointAtCenterCrossAxisOffset(
+  placement: string,
+  referenceRect: { width: number; height: number },
+) {
+  if (!props.arrowPointAtCenter) {
+    return 0
+  }
+
+  const [side, align] = placement.split('-')
+  if (!align) {
+    return 0
+  }
+
+  if (side === 'top' || side === 'bottom') {
+    const halfWidth = referenceRect.width / 2
+    return align === 'start'
+      ? halfWidth - TRIGGER_ARROW_HORIZONTAL_CENTER_OFFSET
+      : -halfWidth + TRIGGER_ARROW_HORIZONTAL_CENTER_OFFSET
+  }
+
+  if (side === 'left' || side === 'right') {
+    const halfHeight = referenceRect.height / 2
+    return align === 'start'
+      ? halfHeight - TRIGGER_ARROW_VERTICAL_CENTER_OFFSET
+      : -halfHeight + TRIGGER_ARROW_VERTICAL_CENTER_OFFSET
+  }
+
+  return 0
+}
+
 // --- Floating UI ---
 const { floatingStyles, placement: actualPlacement, middlewareData, update } = useFloating(
   triggerRef,
@@ -94,8 +123,11 @@ const { floatingStyles, placement: actualPlacement, middlewareData, update } = u
     placement: computed(() => props.placement),
     strategy: computed(() => props.strategy),
     middleware: computed(() => [
-      offsetMiddleware(props.offset),
-      ...(props.autoAdjustOverflow ? [flip(), shift({ padding: 8 })] : []),
+      offsetMiddleware(({ placement, rects }) => ({
+        mainAxis: props.offset,
+        crossAxis: getPointAtCenterCrossAxisOffset(placement, rects.reference),
+      })),
+      ...(props.autoAdjustOverflow ? [flip(), shift()] : []),
       ...(props.arrow
         ? [arrowMiddleware({ element: arrowRef, padding: 4 })]
         : []),
@@ -106,12 +138,21 @@ const { floatingStyles, placement: actualPlacement, middlewareData, update } = u
 )
 
 const popupStyles = computed(() => {
+  const geometryCssVars = {
+    '--ant-trigger-arrow-edge-offset': `${TRIGGER_ARROW_EDGE_OFFSET}px`,
+    '--ant-trigger-arrow-edge-offset-vertical': `${TRIGGER_ARROW_EDGE_OFFSET_VERTICAL}px`,
+  }
+
   if (props.zIndex == null && !props.popupStyle) {
-    return floatingStyles.value
+    return {
+      ...floatingStyles.value,
+      ...geometryCssVars,
+    }
   }
 
   return {
     ...floatingStyles.value,
+    ...geometryCssVars,
     ...(props.zIndex != null ? { zIndex: props.zIndex } : {}),
     ...(props.popupStyle ?? {}),
   }
@@ -119,18 +160,27 @@ const popupStyles = computed(() => {
 
 const arrowStyles = computed(() => {
   const arrowData = middlewareData.value?.arrow
-  if (!arrowData) return {}
-
-  const { x, y } = arrowData
-  const side = actualPlacement.value.split('-')[0] as keyof typeof STATIC_SIDE_MAP
-
-  return {
-    left: x != null ? `${x}px` : '',
-    top: y != null ? `${y}px` : '',
-    right: '',
-    bottom: '',
-    [STATIC_SIDE_MAP[side]]: '0px',
+  if (!arrowData) {
+    return {}
   }
+
+  const side = (actualPlacement.value || props.placement).split('-')[0]
+
+  if ((side === 'top' || side === 'bottom') && arrowData.x != null) {
+    return {
+      left: `${arrowData.x}px`,
+      right: 'auto',
+    }
+  }
+
+  if ((side === 'left' || side === 'right') && arrowData.y != null) {
+    return {
+      top: `${arrowData.y}px`,
+      bottom: 'auto',
+    }
+  }
+
+  return {}
 })
 
 // --- Timer management ---
